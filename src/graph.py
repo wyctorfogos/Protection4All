@@ -19,9 +19,9 @@ def break_sentences(state: AnalyzedText):
     return {"chunck_text_list": split_sentences(entry_text=state["input_text"])}
 
 def make_detector(name:str, fn):
-    # Cada node grava a sua chave (lista de bools, um por chunk)
+    # Cada node grava a sua chave: um bool por chunk, True = problema detectado
     def detector(state: AnalyzedText):
-        return {name: [fn(input_text=c)["passed"] for c in state["chunck_text_list"]]}
+        return {name: [not fn(input_text=c)["passed"] for c in state["chunck_text_list"]]}
     return detector
 
 def joint_results(state:AnalyzedText):
@@ -36,8 +36,7 @@ def joint_results(state:AnalyzedText):
         {"text": c, **{n: state[n][i] for n in names}}
         for i, c in enumerate(state["chunck_text_list"])
     ]
-    # passed=True significa sem problema detectado
-    return {"rows": rows, "safe": all(all(r[n] for n in names) for r in rows)}
+    return {"rows": rows, "safe": not any(r[n] for r in rows for n in names)}
 
 def build_graph():
     checks = {

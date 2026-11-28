@@ -5,4 +5,8 @@ langchain-ollama
 langchain-openai
 langchain-text-splitters==0.2.4
 langchain-community
-langfuse==2.54.1
+langfuse==2.54.1fastapi
+uvicorn
+httpx
+langgraph
+pytest

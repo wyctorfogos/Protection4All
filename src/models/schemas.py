@@ -5,7 +5,7 @@ class InputChunckText(TypedDict):
     input_text: str
     chunck_text_list: List[str]
 
-# Cada detector grava uma lista de bools, um por chunk (True = sem problema)
+# Cada detector grava uma lista de bools, um por chunk (True = problema detectado)
 class PromptInjectionSchema(TypedDict):
     prompt_injection: List[bool]
 
