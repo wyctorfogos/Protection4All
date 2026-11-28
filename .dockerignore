@@ -1,0 +1,11 @@
+.git
+.claude
+.pytest_cache
+graphify-out
+data
+tests
+image.png
+pytest.ini
+**/__pycache__
+**/*.pyc
+**/.env

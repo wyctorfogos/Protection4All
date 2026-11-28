@@ -1,0 +1,25 @@
+services:
+  api:
+    build:
+      context: ..
+      dockerfile: docker/dockerfile
+    env_file:
+      - .env
+    environment:
+      - PORT_API_SERVICE=${PORT_API_SERVICE:-8075}
+    ports:
+      - "${PORT_API_SERVICE:-8075}:${PORT_API_SERVICE:-8075}"
+    volumes:
+      - ../src:/app/src
+      - hf-cache:/home/app/.cache/huggingface
+    command: "uvicorn api:app --host 0.0.0.0 --port ${PORT_API_SERVICE:-8075}"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:${PORT_API_SERVICE:-8075}/health', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 180s
+
+volumes:
+  hf-cache:
