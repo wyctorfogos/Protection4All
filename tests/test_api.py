@@ -1,7 +1,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from api import MAX_TEXT_CHARS, app
+from api import MAX_TEXT_CHARS, app, make_langfuse, mask_trace_data
 
 
 class FakeGraph:
@@ -117,19 +117,38 @@ def test_analyze_mask_pii(client, fake):
     assert fake.calls[0] == {"input_text": text, "stop_on_first_flag": False, "mask_pii": True}  # a análise usa o texto original
 
 
-def test_analyze_mask_pii_keeps_pii_out_of_langfuse(client, fake):
+def test_trace_gets_the_handler_even_with_mask_pii(client, fake):
+    # a API entrega o texto bruto ao cliente do Langfuse; quem anonimiza é a máscara dele (mask_trace_data)
     lf = FakeLangfuse()
     app.state.langfuse = lf
     try:
         client.post("/analyze", json={"text": "CPF 529.982.247-25", "mask_pii": True})
     finally:
         app.state.langfuse = None
-    assert lf.trace_kwargs["input"] is None  # o input só entra depois, mascarado
-    assert lf.last.input == {"text": "MASKED:CPF [CPF_0]"}
-    assert lf.last.output["chunks"][0]["text"] == "MASKED:CPF [CPF_0]"
-    assert "529.982.247-25" not in str((lf.last.input, lf.last.output))
-    assert fake.configs == [{}]  # sem handler: os spans do LangGraph guardariam o texto bruto
+    assert lf.trace_kwargs["input"] == {"text": "CPF 529.982.247-25"}
+    assert fake.configs == [{"callbacks": ["handler"]}]
     assert lf.last.scores["pii_found"] == 1.0
+
+
+def test_mask_trace_data_masks_every_string_recursively():
+    data = {"text": "Meu CPF é 529.982.247-25", "chunks": [{"text": "mail ana@exemplo.com", "score": 0.9, "ok": True}],
+            "pair": ("tel (27) 99999-1234",), "blank": "  ", "n": None}
+    out = mask_trace_data(data)
+    assert out["text"] == "Meu CPF é [CPF_0]"
+    assert out["chunks"] == [{"text": "mail [EMAIL_0]", "score": 0.9, "ok": True}]
+    assert out["pair"] == ["tel [TELEFONE_BR_0]"]
+    assert out["blank"] == "  " and out["n"] is None
+    assert not any(raw in str(out) for raw in ("529.982", "ana@", "99999-1234"))
+
+
+def test_langfuse_client_is_built_with_the_mask(monkeypatch):
+    import langfuse
+    monkeypatch.setattr(langfuse, "Langfuse", lambda **kwargs: kwargs)
+    monkeypatch.setenv("LANGFUSE_PUBLIC_KEY", "pk")
+    monkeypatch.setenv("LANGFUSE_SECRET_KEY", "sk")
+    assert make_langfuse() == {"mask": mask_trace_data}
+    monkeypatch.delenv("LANGFUSE_SECRET_KEY")
+    assert make_langfuse() is None
 
 
 def test_analyze_wrong_method(client):

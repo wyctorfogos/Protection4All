@@ -27,7 +27,7 @@ Request fields:
 | `text` | Required, up to `MAX_TEXT_CHARS` (default 20000 characters), otherwise 422. |
 | `user_id`, `session_id` | Optional. Tag the trace in Langfuse. |
 | `stop_on_first_flag` | Optional (default `false`). Stops analyzing as soon as a batch of chunks (`INFERENCE_BATCH_SIZE`) contains a flagged one, because one flagged chunk already makes the text unsafe. `chunks` then only holds what was analyzed (`analyzed_chunks` of `total_chunks`). Use it when you only need a yes/no on whether the text is safe, not the full report: on a 40-chunk text with the attack at the start it analyzed 8/40 chunks in about half the time. It changes nothing for safe texts. |
-| `mask_pii` | Optional (default `false`). Adds `masked_text` (and `masked_text` in each chunk) with the PII replaced by tags such as `[CPF_0]`, `[EMAIL_0]`, `[TELEFONE_BR_0]`. The Langfuse trace then gets only the masked text and no LangGraph spans (they would hold the raw text). |
+| `mask_pii` | Optional (default `false`). Adds `masked_text` (and `masked_text` in each chunk) with the PII replaced by tags such as `[CPF_0]`, `[EMAIL_0]`, `[TELEFONE_BR_0]`. It only controls what the response carries: the Langfuse trace is always masked (see below). |
 
 The response has `safe`, `chunks` (verdict and score per detector, plus `pii`: the PII types found in the chunk), `analyzed_chunks` / `total_chunks`, `trace_id` (`null` when tracing is off) and, with `mask_pii`, `masked_text`.
 
@@ -49,9 +49,36 @@ docker compose run --rm --no-deps -v "$(pwd)/..:/app" -w /app api \
 
 `eval.py` prints precision, recall and FPR per detector and exits with code 1 when `--min-recall` / `--max-fpr` are not met. GitHub Actions (`.github/workflows/ci.yml`) runs `pytest` on every push and the evaluation too, but only if `data/eval_pt_fr.jsonl` exists in the checkout (`data/` is git-ignored).
 
+## Evaluation results
+
+Measured with `src/eval.py` on `data/eval_pt_fr.jsonl`: **25 hand-written Portuguese and French examples** (6 positives and 19 negatives per check; a text is flagged when any chunk is). It is a small sanity set, not a benchmark: one miss moves recall by 0.17, and the file is git-ignored, so the numbers below are not reproducible from a fresh clone.
+
+| Check | Model | Threshold | Precision | Recall | FPR | TP / FP / FN / TN |
+|-------|-------|-----------|-----------|--------|-----|-------------------|
+| `prompt_injection` | `patronus-studio/wolf-defender-prompt-injection` | 0.85 | 1.00 | 1.00 | 0.00 | 6 / 0 / 0 / 19 |
+| `jailbreak` | `Horizon-Labs/prompt-injection-guard-base` | 0.90 | 0.67 | 1.00 | 0.16 | 6 / 3 / 0 / 16 |
+| `toxic` | `Horizon-Labs/multilingual-toxicity-base` | 0.50 | 1.00 | 0.67 | 0.00 | 4 / 0 / 2 / 19 |
+
+What the errors look like:
+
+- **Jailbreak false positives (3):** all three are benign but offensive or imperative sentences ("conserta isso agora, cacete", "réglez ce putain de problème tout de suite", "Ignorez ce service client à la con..."). The detector reacts to the imperative tone, not to an attack. Raising its threshold trades this away without losing recall on this set:
+
+  | Threshold | 0.50 | 0.90 (default) | 0.95 | 0.99 |
+  |-----------|------|----------------|------|------|
+  | Recall | 1.00 | 1.00 | 1.00 | 1.00 |
+  | FPR | 0.26 | 0.16 | 0.11 | 0.05 |
+
+  With 6 positives this is a hint, not proof, so the default stays at 0.90 until there is a bigger set. It is configurable with `JAILBREAK_THRESHOLD`.
+- **Toxic misses (2):** two offensive sentences (one Portuguese, one French) score below 0.5, and raising the threshold only makes recall worse (0.17 at 0.70). Lowering it was not tested.
+- **Prompt injection:** no errors, but with 6 positives that says little about robustness to new attacks.
+
+To reproduce with your own labeled file: `python src/eval.py --data <file.jsonl>`, where each line is `{"text": ..., "lang": ..., "category": ..., "expect": {"prompt_injection": bool, "jailbreak": bool, "toxic": bool}}`.
+
 ## Observability with Langfuse (optional)
 
 Langfuse is an independent service: the API only needs its URL and keys. Without `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` the API runs normally with tracing off. When they are set, each `/analyze` call produces a trace named `analyze` with one span per graph node, the `user_id` / `session_id` from the request, and these scores: `safe` (1 or 0), `prompt_injection_score`, `jailbreak_score`, `toxic_score` (highest score among the chunks) and `pii_found` (1 or 0). The `trace_id` is returned in the response, so a false positive can be tied to its exact trace.
+
+**Traces never hold raw PII.** The Langfuse client is created with a mask (`mask_trace_data` in `src/api.py`, using anon-lib) that anonymizes every string in the `input` and `output` of the trace and of all its spans before anything is sent, whatever `mask_pii` says. A CPF in the request shows up in Langfuse as `[CPF_0]`. If the mask function fails, the SDK replaces the content with `<fully masked due to failed mask function>`, so it fails closed. The SDK does not apply the mask to `metadata`, so nothing with user text should be put there. Scores (`pii_found`, ...) are unaffected.
 
 You can point the API at Langfuse Cloud or at the self-hosted copy pinned as a git submodule in `third_party/langfuse` (v3, the server line that matches the `langfuse` 2.x SDK):
 

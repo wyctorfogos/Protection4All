@@ -5,6 +5,7 @@ from fastapi import FastAPI, HTTPException
 import uvicorn
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
+from anon_lib import Anonymizer
 
 from graph import build_graph
 
@@ -19,20 +20,41 @@ class AnalyzeRequest(BaseModel):
     # Opcionais: agrupam/atribuem o trace no Langfuse (ignorados com o tracing desligado)
     user_id: str | None = Field(default=None, max_length=200)
     session_id: str | None = Field(default=None, max_length=200)
-    # Devolve `masked_text` (PII trocada por tags como [CPF_0], [EMAIL_0]) e tira a PII do Langfuse
+    # Devolve `masked_text` (PII trocada por tags como [CPF_0], [EMAIL_0]). O Langfuse é sempre mascarado, com ou sem isto
     mask_pii: bool = False
     # Para no primeiro lote de chunks reprovado: quando só importa saber se o texto é seguro
     stop_on_first_flag: bool = False
 
 
+_anon = Anonymizer(language=os.getenv("PII_LANGUAGE", "pt-br"))
+
+def mask_trace_data(data):
+    """Máscara do Langfuse: anonimiza todo texto que vai para `input`/`output` dos traces e spans.
+
+    O SDK a chama com `data=` e, se ela levantar erro, troca o conteúdo por "<fully masked ...>"
+    (falha fechada). Ela cobre `input` e `output`, mas não `metadata`: nada com texto do usuário deve ir lá.
+    """
+    if isinstance(data, str):
+        return _anon.anonimize_text(data)[0] if data.strip() else data
+    if isinstance(data, dict):
+        return {k: mask_trace_data(v) for k, v in data.items()}
+    if isinstance(data, (list, tuple)):
+        return [mask_trace_data(v) for v in data]
+    return data
+
+
+def make_langfuse():
+    # Langfuse só liga se as chaves existirem; lê LANGFUSE_HOST/PUBLIC_KEY/SECRET_KEY do ambiente
+    if not (os.getenv("LANGFUSE_PUBLIC_KEY") and os.getenv("LANGFUSE_SECRET_KEY")):
+        return None
+    from langfuse import Langfuse  # langfuse==2.x
+    return Langfuse(mask=mask_trace_data)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     app.state.graph = build_graph()
-    # Langfuse só liga se as chaves existirem; lê LANGFUSE_HOST/PUBLIC_KEY/SECRET_KEY do ambiente
-    app.state.langfuse = None
-    if os.getenv("LANGFUSE_PUBLIC_KEY") and os.getenv("LANGFUSE_SECRET_KEY"):
-        from langfuse import Langfuse  # langfuse==2.x
-        app.state.langfuse = Langfuse()
+    app.state.langfuse = make_langfuse()
     yield
     if app.state.langfuse:
         app.state.langfuse.flush()
@@ -50,11 +72,10 @@ async def analyze(req: AnalyzeRequest):
         raise HTTPException(status_code=422, detail="text vazio")
     # getattr: sem o lifespan (TestClient sem `with`) o atributo não existe
     lf = getattr(app.state, "langfuse", None)
-    # Com mask_pii o input só entra no trace depois, já mascarado (o grafo é quem mascara)
+    # O texto bruto só entra no cliente do Langfuse; a máscara dele (mask_trace_data) o anonimiza antes do envio
     trace = lf.trace(name="analyze", user_id=req.user_id, session_id=req.session_id,
-                     input=None if req.mask_pii else {"text": req.text}) if lf else None
-    # Os spans do LangGraph guardam o texto bruto de cada node; com mask_pii ficam de fora para a PII não chegar ao Langfuse
-    config = {"callbacks": [trace.get_langchain_handler()]} if trace and not req.mask_pii else {}
+                     input={"text": req.text}) if lf else None
+    config = {"callbacks": [trace.get_langchain_handler()]} if trace else {}
     state = await run_in_threadpool(
         app.state.graph.invoke,
         {"input_text": req.text, "stop_on_first_flag": req.stop_on_first_flag, "mask_pii": req.mask_pii}, config)
@@ -64,10 +85,6 @@ async def analyze(req: AnalyzeRequest):
     if req.mask_pii:
         result["masked_text"] = state["masked_text"]
     if trace:
-        if req.mask_pii:
-            # Versão das linhas sem o texto bruto, só para o Langfuse
-            rows = [{**{k: v for k, v in r.items() if k != "masked_text"}, "text": r["masked_text"]} for r in rows]
-            trace.update(input={"text": state["masked_text"]})
         trace.update(output={"safe": result["safe"], "chunks": rows})
         # Scores filtráveis no Langfuse: veredito geral, maior score de cada detector entre os chunks e se há PII
         trace.score(name="safe", value=float(state["safe"]))
