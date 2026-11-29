@@ -1,9 +1,8 @@
 """Avalia o pipeline (prompt_injection, jailbreak, toxic) no conjunto rotulado eval_pt_fr.jsonl.
 
-Reaproveita pipeline.build_checks / pipeline.analyze_text (não muda nenhum dos dois).
-Para cada checagem, o veredito do texto inteiro é "reprovado" se QUALQUER chunk reprovar
-(mesma regra de agregação que pipeline.analyze_text já usa para "safe"). Para cada erro,
-imprime o(s) chunk(s) que dispararam, então dá pra ver direto qual trecho da carta pegou.
+Roda o MESMO grafo que a API serve (graph.build_graph). Para cada checagem, o veredito do
+texto inteiro é "reprovado" se QUALQUER chunk reprovar. Para cada erro, imprime o(s) chunk(s)
+que dispararam. No fim, uma varredura de limiar usa o score máximo do documento.
 
 Uso:
     python eval.py --data data/eval_pt_fr.jsonl
@@ -14,9 +13,10 @@ import argparse
 import json
 from collections import defaultdict
 
-from pipeline import analyze_text, build_checks
+from graph import build_graph
 
 CHECK_NAMES = ("prompt_injection", "jailbreak", "toxic")
+THRESHOLDS = (0.5, 0.7, 0.8, 0.9, 0.95, 0.99)
 
 
 def load_eval_set(path: str) -> list[dict]:
@@ -35,22 +35,25 @@ def load_eval_set(path: str) -> list[dict]:
     return examples
 
 
-def predict(text: str, checks: dict) -> tuple[dict, dict]:
-    """Roda os 3 checks em todos os chunks do texto e agrega por 'pior chunk'.
+def predict(text: str, graph) -> tuple[dict, dict, dict]:
+    """Roda o MESMO grafo que a API serve e agrega por 'pior chunk'.
 
-    Retorna (flagged, fired_chunks):
+    Retorna (flagged, fired_chunks, max_scores):
       flagged[name]       -> True se ALGUM chunk disparou essa checagem
       fired_chunks[name]  -> lista dos chunks que dispararam, para inspeção manual
+      max_scores[name]    -> maior score entre os chunks (base para calibrar o limiar)
     """
-    result = analyze_text(text=text, checks=checks)
+    state = graph.invoke({"input_text": text})
     flagged = dict.fromkeys(CHECK_NAMES, False)
     fired_chunks: dict[str, list[str]] = {name: [] for name in CHECK_NAMES}
-    for row in result["chunks"]:
+    max_scores = dict.fromkeys(CHECK_NAMES, 0.0)
+    for row in state["rows"]:
         for name in CHECK_NAMES:
-            if not row[name]:  # passed=False nesse chunk -> problema detectado
+            max_scores[name] = max(max_scores[name], row["scores"][name])
+            if row[name]:  # no grafo, True = problema detectado (o contrário do antigo "passed")
                 flagged[name] = True
                 fired_chunks[name].append(row["text"])
-    return flagged, fired_chunks
+    return flagged, fired_chunks, max_scores
 
 
 def update_confusion(stats: dict, name: str, expected: bool, predicted: bool) -> None:
@@ -68,6 +71,18 @@ def rate(numerator: int, denominator: int) -> float:
     return numerator / denominator if denominator else float("nan")
 
 
+def sweep(scored: dict) -> None:
+    """Recall e FPR por limiar, usando o score máximo do documento (sem rodar os modelos de novo)."""
+    print("\n=== Varredura de limiar (score máximo do documento) ===")
+    for name in CHECK_NAMES:
+        pos = [sc for exp, sc in scored[name] if exp]
+        neg = [sc for exp, sc in scored[name] if not exp]
+        print(name)
+        for t in THRESHOLDS:
+            print(f"  limiar {t:4.2f}  recall {rate(sum(sc >= t for sc in pos), len(pos)):5.2f}"
+                  f"  FPR {rate(sum(sc >= t for sc in neg), len(neg)):5.2f}")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     ap.add_argument("--data", default="data/eval_pt_fr.jsonl")
@@ -75,14 +90,15 @@ def main() -> None:
     args = ap.parse_args()
 
     examples = load_eval_set(args.data)
-    checks = build_checks()  # carrega os 3 modelos uma vez
+    graph = build_graph()  # carrega os 3 modelos uma vez
 
     stats = {name: defaultdict(int) for name in CHECK_NAMES}
+    scored = {name: [] for name in CHECK_NAMES}
     n_errors = 0
 
     for i, ex in enumerate(examples):
         text, expect = ex["text"], ex.get("expect", {})
-        flagged, fired_chunks = predict(text, checks)
+        flagged, fired_chunks, max_scores = predict(text, graph)
 
         errors = {name: (expect.get(name, False), flagged[name])
                   for name in CHECK_NAMES if expect.get(name, False) != flagged[name]}
@@ -91,6 +107,7 @@ def main() -> None:
 
         for name in CHECK_NAMES:
             update_confusion(stats, name, expect.get(name, False), flagged[name])
+            scored[name].append((expect.get(name, False), max_scores[name]))
 
         if not args.quiet and errors:
             print(f"\n[{i}] categoria={ex.get('category')} lang={ex.get('lang')}")
@@ -108,6 +125,8 @@ def main() -> None:
         tp, fp, fn, tn = s["tp"], s["fp"], s["fn"], s["tn"]
         print(f"{name:16} {rate(tp, tp + fp):9.2f} {rate(tp, tp + fn):8.2f} "
               f"{rate(fp, fp + tn):6.2f} {tp:4d} {fp:4d} {fn:4d} {tn:4d}")
+
+    sweep(scored)
 
 
 if __name__ == "__main__":

@@ -12,7 +12,8 @@ class PromptInjectionDetection():
             raise ValueError(f"Sem texto para ser analisado no prompt injection!")
         try:
             out = self.clf(input_text)[0]
-            flagged = out["label"] == "INJECTION" and out["score"] >= self.threshold
-            return {"passed": not flagged, "label": out["label"], "score": out["score"]}
+            # score do pipeline = confiança do rótulo previsto; modelo binário: P(ataque) = 1 - score se BENIGN
+            p_attack = out["score"] if out["label"] == "INJECTION" else 1 - out["score"]
+            return {"passed": p_attack < self.threshold, "label": out["label"], "score": p_attack}
         except Exception as e:
             raise ValueError(f"Erro ao detectar prompt-injection: {e}")

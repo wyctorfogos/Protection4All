@@ -7,13 +7,12 @@ class InputChunckText(TypedDict):
 
 # Cada detector grava uma lista de bools, um por chunk (True = problema detectado)
 class PromptInjectionSchema(TypedDict):
-    prompt_injection: List[bool]
-
+    prompt_injection: List[dict]
 class JailbreakSchema(TypedDict):
-    jailbreak: List[bool]
+    jailbreak: List[dict]
 
 class ToxicLanguageSchema(TypedDict):
-    toxic: List[bool]
+    toxic: List[dict]
 
 class AnalyzedText(InputChunckText, PromptInjectionSchema, JailbreakSchema, ToxicLanguageSchema, total=False):
     rows: List[dict]

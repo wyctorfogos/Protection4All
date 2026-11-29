@@ -17,7 +17,7 @@ class JailBreakDetection():
             raise ValueError(f"Sem texto para ser analisado no jailbreak!")
         try:
             out = self.clf(input_text)[0]
-            flagged = out["label"] == self.attack_label and out["score"] >= self.threshold
-            return {"passed": not flagged, "label": out["label"], "score": out["score"]}
+            p_attack = out["score"] if out["label"] == self.attack_label else 1 - out["score"]
+            return {"passed": p_attack < self.threshold, "label": out["label"], "score": p_attack}
         except Exception as e:
             raise ValueError(f"Erro ao detectar jailbreak: {e}")

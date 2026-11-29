@@ -19,9 +19,10 @@ def break_sentences(state: AnalyzedText):
     return {"chunck_text_list": split_sentences(entry_text=state["input_text"])}
 
 def make_detector(name:str, fn):
-    # Cada node grava a sua chave: um bool por chunk, True = problema detectado
+    # Cada node grava a sua chave: uma lista por chunk com o veredito e o score
     def detector(state: AnalyzedText):
-        return {name: [not fn(input_text=c)["passed"] for c in state["chunck_text_list"]]}
+        outs = [fn(input_text=c) for c in state["chunck_text_list"]]
+        return {name: [{"flagged": not o["passed"], "score": o["score"]} for o in outs]}
     return detector
 
 def joint_results(state:AnalyzedText):
@@ -33,7 +34,9 @@ def joint_results(state:AnalyzedText):
     """
     names = ["prompt_injection", "jailbreak", "toxic"]
     rows = [
-        {"text": c, **{n: state[n][i] for n in names}}
+        {"text": c,
+         **{n: state[n][i]["flagged"] for n in names},
+         "scores": {n: state[n][i]["score"] for n in names}}
         for i, c in enumerate(state["chunck_text_list"])
     ]
     return {"rows": rows, "safe": not any(r[n] for r in rows for n in names)}
