@@ -1,0 +1,2 @@
+# Código de terceiros (submódulo Langfuse) não faz parte do grafo do projeto
+third_party/

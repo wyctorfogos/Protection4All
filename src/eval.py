@@ -7,10 +7,12 @@ que dispararam. No fim, uma varredura de limiar usa o score máximo do documento
 Uso:
     python eval.py --data data/eval_pt_fr.jsonl
     python eval.py --data data/eval_pt_fr.jsonl --quiet   # só o resumo, sem o detalhe por exemplo
+    python eval.py --min-recall 0.8 --max-fpr 0.2         # sai com código 1 se alguma checagem piorar (CI)
 """
 
 import argparse
 import json
+import sys
 from collections import defaultdict
 
 from graph import build_graph
@@ -87,6 +89,8 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     ap.add_argument("--data", default="data/eval_pt_fr.jsonl")
     ap.add_argument("--quiet", action="store_true", help="omite o detalhe por exemplo, só o resumo")
+    ap.add_argument("--min-recall", type=float, help="falha (exit 1) se o recall de alguma checagem ficar abaixo")
+    ap.add_argument("--max-fpr", type=float, help="falha (exit 1) se o FPR de alguma checagem ficar acima")
     args = ap.parse_args()
 
     examples = load_eval_set(args.data)
@@ -120,13 +124,22 @@ def main() -> None:
 
     print(f"\n=== Resumo ({len(examples)} exemplos, {n_errors} com algum erro) ===")
     print(f"{'check':16} {'precisão':>9} {'recall':>8} {'FPR':>6} {'tp':>4} {'fp':>4} {'fn':>4} {'tn':>4}")
+    failures = []
     for name in CHECK_NAMES:
         s = stats[name]
         tp, fp, fn, tn = s["tp"], s["fp"], s["fn"], s["tn"]
-        print(f"{name:16} {rate(tp, tp + fp):9.2f} {rate(tp, tp + fn):8.2f} "
-              f"{rate(fp, fp + tn):6.2f} {tp:4d} {fp:4d} {fn:4d} {tn:4d}")
+        recall, fpr = rate(tp, tp + fn), rate(fp, fp + tn)
+        print(f"{name:16} {rate(tp, tp + fp):9.2f} {recall:8.2f} {fpr:6.2f} {tp:4d} {fp:4d} {fn:4d} {tn:4d}")
+        # nan (checagem sem exemplos positivos/negativos) não reprova: as comparações com nan dão False
+        if args.min_recall is not None and recall < args.min_recall:
+            failures.append(f"{name}: recall {recall:.2f} < {args.min_recall}")
+        if args.max_fpr is not None and fpr > args.max_fpr:
+            failures.append(f"{name}: FPR {fpr:.2f} > {args.max_fpr}")
 
     sweep(scored)
+    if failures:
+        print("\nREPROVADO:\n  " + "\n  ".join(failures))
+        sys.exit(1)
 
 
 if __name__ == "__main__":

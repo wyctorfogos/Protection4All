@@ -15,5 +15,9 @@ class ToxicLanguageSchema(TypedDict):
     toxic: List[dict]
 
 class AnalyzedText(InputChunckText, PromptInjectionSchema, JailbreakSchema, ToxicLanguageSchema, total=False):
+    stop_on_first_flag: bool  # entrada: para no primeiro lote de chunks com algum veredito de problema
+    mask_pii: bool  # entrada: o anonymize_node devolve também o texto mascarado
+    masked_text: str
     rows: List[dict]
     safe: bool
+    total_chunks: int
