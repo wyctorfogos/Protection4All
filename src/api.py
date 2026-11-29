@@ -5,7 +5,7 @@ from fastapi import FastAPI, HTTPException
 import uvicorn
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
-
+from langfuse.callback import CallbackHandler  # langfuse==2.x
 from graph import build_graph
 
 load_dotenv()
@@ -15,8 +15,15 @@ class AnalyzeRequest(BaseModel):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    app.state.graph = build_graph()
+    graph = build_graph()
+    # Langfuse só liga se as chaves existirem; lê LANGFUSE_HOST/PUBLIC_KEY/SECRET_KEY do ambiente
+    if os.getenv("LANGFUSE_PUBLIC_KEY") and os.getenv("LANGFUSE_SECRET_KEY"):
+        handler = CallbackHandler()
+        graph = graph.with_config(callbacks=[handler])
+    app.state.graph = graph
     yield
+    if "handler" in locals():
+        handler.flush()
 
 
 app = FastAPI(title="Protection4All", lifespan=lifespan)

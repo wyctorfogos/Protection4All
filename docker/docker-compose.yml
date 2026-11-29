@@ -7,6 +7,10 @@ services:
       - .env
     environment:
       - PORT_API_SERVICE=${PORT_API_SERVICE:-8075}
+      # Langfuse roda à parte (third_party/langfuse ou cloud); a API só precisa da URL e das chaves
+      - LANGFUSE_HOST=${LANGFUSE_HOST:-http://host.docker.internal:3000}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - "${PORT_API_SERVICE:-8075}:${PORT_API_SERVICE:-8075}"
     volumes:
