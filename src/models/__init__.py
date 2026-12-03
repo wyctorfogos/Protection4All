@@ -1,3 +1,4 @@
 from .prompt_detection import PromptInjectionDetection
 from .jailbreak_detector import JailBreakDetection
 from .toxic_language import ToxicLanguageDetection
+from .moderation import ModerationDetection

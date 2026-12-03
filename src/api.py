@@ -7,11 +7,10 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 from anon_lib import Anonymizer
 
-from graph import build_graph
+from graph import build_graph, CHECKS
 
 load_dotenv()
 
-CHECKS = ("prompt_injection", "jailbreak", "toxic")
 # Texto grande vira milhares de chunks x 3 modelos em CPU; limita o custo de uma requisição
 MAX_TEXT_CHARS = int(os.getenv("MAX_TEXT_CHARS", 20000))
 

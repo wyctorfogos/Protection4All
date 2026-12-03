@@ -14,7 +14,10 @@ class JailbreakSchema(TypedDict):
 class ToxicLanguageSchema(TypedDict):
     toxic: List[dict]
 
-class AnalyzedText(InputChunckText, PromptInjectionSchema, JailbreakSchema, ToxicLanguageSchema, total=False):
+class ModerationSchema(TypedDict):
+    moderation: List[dict]
+
+class AnalyzedText(InputChunckText, PromptInjectionSchema, JailbreakSchema, ToxicLanguageSchema, ModerationSchema, total=False):
     stop_on_first_flag: bool  # entrada: para no primeiro lote de chunks com algum veredito de problema
     mask_pii: bool  # entrada: o anonymize_node devolve também o texto mascarado
     masked_text: str

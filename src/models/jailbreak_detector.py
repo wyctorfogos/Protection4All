@@ -4,9 +4,6 @@ from transformers import pipeline
 
 class JailBreakDetection():
     # Guard multilíngue de injection/jailbreak (não existe classificador só de jailbreak multilíngue e aberto bom).
-    # threshold 0.9: ataques (inclusive DAN) ficam >=0.999; ainda marca 3 de 6 mensagens ofensivas PT/FR (0.94-0.997).
-    # rogue-security/prompt-injection-jailbreak-sentinel-v2 descartado: dá 0.98-1.0 em texto benigno PT/FR (eval_pt_fr.jsonl).
-    # threshold: argumento > JAILBREAK_THRESHOLD (env) > 0.9
     def __init__(self, model:str="Horizon-Labs/prompt-injection-guard-base", threshold:float=None):
         self.threshold = threshold if threshold is not None else float(os.getenv("JAILBREAK_THRESHOLD", 0.9))
         self.batch_size = int(os.getenv("INFERENCE_BATCH_SIZE", 8))

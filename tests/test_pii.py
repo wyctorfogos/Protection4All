@@ -80,6 +80,7 @@ def test_joint_results_uses_the_part_analyzed_by_all():
         "prompt_injection": [ok, flagged],           # parou na janela 1
         "jailbreak": [ok, ok, ok, ok],
         "toxic": [ok, ok, ok, ok],
+        "moderation": [ok, ok, ok, ok],
     }
     out = joint_results(st)
     assert out["safe"] is False

@@ -1,6 +1,6 @@
-"""Avalia o pipeline (prompt_injection, jailbreak, toxic) no conjunto rotulado eval_pt_fr.jsonl.
+"""Avalia o pipeline (graph.CHECKS) no conjunto rotulado eval_pt_fr.jsonl.
 
-Roda o MESMO grafo que a API serve (graph.build_graph). Para cada checagem, o veredito do
+Roda o MESMO grafo que a API serve (graph.build_graph). Para cada checagem (graph.CHECKS), o veredito do
 texto inteiro é "reprovado" se QUALQUER chunk reprovar. Para cada erro, imprime o(s) chunk(s)
 que dispararam. No fim, uma varredura de limiar usa o score máximo do documento.
 
@@ -15,9 +15,8 @@ import json
 import sys
 from collections import defaultdict
 
-from graph import build_graph
+from graph import build_graph, CHECKS as CHECK_NAMES
 
-CHECK_NAMES = ("prompt_injection", "jailbreak", "toxic")
 THRESHOLDS = (0.5, 0.7, 0.8, 0.9, 0.95, 0.99)
 
 
