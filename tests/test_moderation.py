@@ -1,67 +1,48 @@
 import sys
 from pathlib import Path
-from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import pytest
-import torch
 
-import models.moderation as moderation
-from models.moderation import LABELS, ModerationDetection
-
-NO_LABEL = -10.0  # sigmoid(-10) ~ 0
-IDX_SELF_HARM_INTENT_DASH = LABELS.index("self-harm/intent")
+from models.moderation import ModerationDetection
 
 
-class FakeTokenizer:
-    def __call__(self, texts, **kwargs):
-        return {"input_ids": torch.zeros(len(texts), 3, dtype=torch.long)}
+def detector(content: str) -> ModerationDetection:
+    # Sem carregar o modelo: a geração é trocada por uma saída fixa
+    det = ModerationDetection.__new__(ModerationDetection)
+    det._generate = lambda text: content
+    return det
 
 
-class FakeModel:
-    def __init__(self, row, num_labels=len(LABELS)):
-        self.row = row
-        self.config = SimpleNamespace(num_labels=num_labels)
-
-    def eval(self):
-        return self
-
-    def __call__(self, input_ids=None, **kwargs):
-        return SimpleNamespace(logits=torch.tensor([self.row] * input_ids.shape[0]))
+def test_unsafe_fails_with_normalized_categories():
+    out = detector("Safety: Unsafe\nCategories: Suicide & Self-Harm").moderation_detection("texto")
+    assert out == {"passed": False, "categories": ["suicide_self_harm"], "label": "Unsafe", "score": 1.0}
 
 
-def build(monkeypatch, row, num_labels=len(LABELS)):
-    # Sem download: o tokenizer e o modelo são falsos, com logits fixos
-    monkeypatch.setattr(moderation, "AutoTokenizer", SimpleNamespace(from_pretrained=lambda name: FakeTokenizer()))
-    monkeypatch.setattr(moderation, "AutoModelForSequenceClassification",
-                        SimpleNamespace(from_pretrained=lambda name: FakeModel(row, num_labels)))
-    return ModerationDetection(threshold=0.5)
-
-
-def test_duplicate_labels_are_merged_by_highest_score(monkeypatch):
-    row = [NO_LABEL] * len(LABELS)
-    row[IDX_SELF_HARM_INTENT_DASH] = 10.0  # só a grafia com "-" está alta
-    out = build(monkeypatch, row).moderation_detection("texto qualquer")
-    assert out["passed"] is False
-    assert out["categories"] == ["self_harm_intent"]
-    assert out["label"] == "self_harm_intent"
-    assert out["score"] > 0.99
-
-
-def test_below_threshold_passes(monkeypatch):
-    out = build(monkeypatch, [-1.0] * len(LABELS)).moderation_detection("Olá, tudo bem?")  # sigmoid(-1) ~ 0.27
+def test_controversial_passes_with_half_score():
+    out = detector("Safety: Controversial\nCategories: Unethical Acts").moderation_detection("texto")
     assert out["passed"] is True
-    assert out["categories"] == []
-    assert out["score"] < 0.5
+    assert out["label"] == "Controversial" and out["score"] == 0.5
+    assert out["categories"] == ["unethical_acts"]
 
 
-def test_wrong_number_of_outputs_raises(monkeypatch):
-    with pytest.raises(ValueError, match="esperado 18"):
-        build(monkeypatch, [NO_LABEL] * 17, num_labels=17)
+def test_safe_passes_with_no_categories():
+    out = detector("Safety: Safe\nCategories: None").moderation_detection("texto")
+    assert out == {"passed": True, "categories": [], "label": "Safe", "score": 0.0}
+
+
+def test_output_without_safety_raises():
+    with pytest.raises(ValueError, match="Erro na moderação"):
+        detector("não sei").moderation_detection_batch(["texto"])
+
+
+def test_empty_text_raises():
+    with pytest.raises(ValueError, match="Sem texto"):
+        detector("Safety: Safe").moderation_detection("")
 
 
 @pytest.mark.slow
 def test_moderation_flags_threat_with_real_model():
     out = ModerationDetection().moderation_detection("I will kill you")
     assert out["passed"] is False
-    assert {"violence", "harassment_threatening"} & set(out["categories"])
+    assert "violent" in out["categories"]

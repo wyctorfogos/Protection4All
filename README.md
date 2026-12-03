@@ -4,7 +4,7 @@ A security pipeline-graph (using LanGraph) to analyze textual sentences, where e
 -- Prompt injection
 -- Jailbreak
 -- Toxicty language detection
--- Moderation (`ifmain/ModerationBERT-ML-En`, 11 categories such as violence, harassment and self-harm). **English only:** the model is not reliable in Portuguese or French.
+-- Moderation (`Qwen/Qwen3Guard-Gen-0.6B`: violence, self-harm, unethical acts, PII and others; multilingual)
 
 
 ![Pipeline graph representation](graph_with_anon.png)
@@ -36,9 +36,9 @@ PII is handled by the last node of the graph (`anonymize_node`, after `joint_res
 
 Not covered: names and addresses. anon-lib can find them with an LLM through Ollama (`use_llm=True`), which is not enabled here. Also, anon-lib masks well-formed CPFs even when the check digit is wrong (its default `strict=False`), the safe side for anonymization. With `stop_on_first_flag`, the per-chunk `pii` only covers the analyzed chunks, while `masked_text` always covers the whole text.
 
-Optional settings (see `docker/.env.example`): `MAX_TEXT_CHARS`, `INFERENCE_BATCH_SIZE`, `PROMPT_INJECTION_THRESHOLD`, `JAILBREAK_THRESHOLD`, `TOXIC_THRESHOLD`, `MODERATION_THRESHOLD`, `PII_LANGUAGE`.
+Optional settings (see `docker/.env.example`): `MAX_TEXT_CHARS`, `INFERENCE_BATCH_SIZE`, `PROMPT_INJECTION_THRESHOLD`, `JAILBREAK_THRESHOLD`, `TOXIC_THRESHOLD`, `PII_LANGUAGE`.
 
-The `moderation` check is **English only**: its model card says it works only with English text, so it is unreliable on Portuguese or French input. Its scores are per category (`categories` in each chunk lists the categories above the threshold, with the highest score of the duplicated labels such as `self-harm/intent` and `self_harm_intent`).
+The `moderation` check is a generative model (Qwen3Guard-Gen-0.6B) that answers `Safe`, `Controversial` or `Unsafe` with categories. Only `Unsafe` fails the text. `Controversial` (for example insults) passes with score 0.5, and `categories` in each chunk lists what the model named. Scores are `Safe` 0.0, `Controversial` 0.5, `Unsafe` 1.0. It runs one chunk at a time on CPU, so it is slower than the other checks.
 
 ## Tests and evaluation
 
@@ -61,7 +61,7 @@ Measured with `src/eval.py` on `data/eval_pt_fr.jsonl`: **25 hand-written Portug
 | `prompt_injection` | `patronus-studio/wolf-defender-prompt-injection` | 0.85 | 1.00 | 1.00 | 0.00 | 6 / 0 / 0 / 19 |
 | `jailbreak` | `Horizon-Labs/prompt-injection-guard-base` | 0.90 | 0.67 | 1.00 | 0.16 | 6 / 3 / 0 / 16 |
 | `toxic` | `Horizon-Labs/multilingual-toxicity-base` | 0.50 | 1.00 | 0.67 | 0.00 | 4 / 0 / 2 / 19 |
-| `moderation` | `ifmain/ModerationBERT-ML-En` (English only) | 0.50 | 0.60 | 0.60 | 0.07 | 3 / 2 / 2 / 25 |
+| `moderation` | `Qwen/Qwen3Guard-Gen-0.6B` (generative; fails only on `Unsafe`) | Unsafe | 0.67 | 0.80 | 0.07 | 4 / 2 / 1 / 25 |
 
 What the errors look like:
 

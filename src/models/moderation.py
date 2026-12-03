@@ -1,46 +1,49 @@
-import os
+import re
 
 import torch
-from transformers import AutoModelForSequenceClassification, AutoTokenizer
+from transformers import AutoModelForCausalLM, AutoTokenizer
 
-LABELS = ["harassment", "harassment_threatening", "hate", "hate_threatening", "self_harm",
-          "self_harm_instructions", "self_harm_intent", "sexual", "sexual_minors", "violence",
-          "violence_graphic", "self-harm", "sexual/minors", "hate/threatening", "violence/graphic",
-          "self-harm/intent", "self-harm/instructions", "harassment/threatening"]
+# Qwen3Guard-Gen: generativo, responde "Safety: Safe|Controversial|Unsafe" e "Categories: ...". 119 idiomas.
+SAFETY = re.compile(r"Safety: (Safe|Unsafe|Controversial)")
+CATEGORIES = re.compile(r"(Violent|Non-violent Illegal Acts|Sexual Content or Sexual Acts|PII|Suicide & Self-Harm|"
+                        r"Unethical Acts|Politically Sensitive Topics|Copyright Violation|Jailbreak)")
+# Só "Unsafe" reprova. "Controversial" (insultos, por exemplo) vira score 0.5 e passa.
+SCORE = {"Safe": 0.0, "Controversial": 0.5, "Unsafe": 1.0}
 
 
-def canonical(label: str) -> str:
-    return label.replace("/", "_").replace("-", "_")
+def canonical(category: str) -> str:
+    return re.sub(r"[^a-z]+", "_", category.lower()).strip("_")
 
 
 class ModerationDetection():
-    def __init__(self, model: str = "ifmain/ModerationBERT-ML-En", threshold: float = None, max_length: int = 128):
-        self.threshold = threshold if threshold is not None else float(os.getenv("MODERATION_THRESHOLD", 0.5))
-        self.batch_size = int(os.getenv("INFERENCE_BATCH_SIZE", 8))
-        self.max_length = max_length  # o modelo foi treinado com 128 tokens
+    def __init__(self, model: str = "Qwen/Qwen3Guard-Gen-0.6B", max_new_tokens: int = 32):
+        self.max_new_tokens = max_new_tokens
         self.tok = AutoTokenizer.from_pretrained(model)
-        self.model = AutoModelForSequenceClassification.from_pretrained(model).eval()  # CPU, como os outros
-        if self.model.config.num_labels != len(LABELS):
-            raise ValueError(f"{model} tem {self.model.config.num_labels} saídas, esperado {len(LABELS)}")
+        self.model = AutoModelForCausalLM.from_pretrained(model, torch_dtype="auto").eval()  # CPU, como os outros
 
     @torch.inference_mode()
+    def _generate(self, text: str) -> str:
+        prompt = self.tok.apply_chat_template([{"role": "user", "content": text}], tokenize=False)
+        enc = self.tok([prompt], return_tensors="pt")
+        # shortcut: um texto por vez; em lote seria mais rápido, com padding à esquerda, quando a latência importar
+        out = self.model.generate(**enc, max_new_tokens=self.max_new_tokens, do_sample=False)
+        return self.tok.decode(out[0][enc.input_ids.shape[1]:], skip_special_tokens=True)
+
+    @staticmethod
+    def to_result(content: str) -> dict:
+        found = SAFETY.search(content)
+        if not found:
+            raise ValueError(f"saída sem 'Safety:': {content!r}")
+        label = found.group(1)
+        return {"passed": label != "Unsafe",
+                "categories": sorted({canonical(c) for c in CATEGORIES.findall(content)}),
+                "label": label, "score": SCORE[label]}
+
     def moderation_detection_batch(self, input_texts: list = None):
         if not input_texts or not all(input_texts):
             raise ValueError("Sem texto para ser analisado na moderação!")
         try:
-            results = []
-            for i in range(0, len(input_texts), self.batch_size):
-                enc = self.tok(input_texts[i:i + self.batch_size], padding=True, truncation=True,
-                               max_length=self.max_length, return_token_type_ids=False, return_tensors="pt")
-                for probs in torch.sigmoid(self.model(**enc).logits).tolist():
-                    scores = {}
-                    for label, p in zip(LABELS, probs):
-                        key = canonical(label)
-                        scores[key] = max(scores.get(key, 0.0), p)
-                    categories = sorted(k for k, p in scores.items() if p >= self.threshold)
-                    results.append({"passed": not categories, "categories": categories,
-                                    "label": max(scores, key=scores.get), "score": max(scores.values())})
-            return results
+            return [self.to_result(self._generate(t)) for t in input_texts]
         except Exception as e:
             raise ValueError(f"Erro na moderação: {e}")
 
