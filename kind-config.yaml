@@ -1,0 +1,17 @@
+# Uso: kind create cluster --config kind-config.yaml
+# extraMounts só vale na criação do cluster: mudou aqui, recrie com `kind delete cluster`.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+- role: control-plane
+  # Este host usa cgroup v1; nós kind mais novos recusam subir nele. Fixo na versão que funciona aqui.
+  image: kindest/node:v1.31.0
+  extraMounts:
+  # Equivalente ao `../src:/app/src` do compose (só dev): kind não aceita caminho relativo
+  - hostPath: /home/wytcor/PROJECTs/Protection4All/src
+    containerPath: /src
+  extraPortMappings:
+  # Equivalente ao `ports: 8075:8075` do compose (nodePort em k8s/service.yaml); só localhost
+  - containerPort: 30075
+    hostPort: 8075
+    listenAddress: 127.0.0.1

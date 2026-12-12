@@ -1,0 +1,65 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app: api
+  name: api
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: api
+  strategy:
+    type: Recreate 
+  template:
+    metadata:
+      labels:
+        app: api
+    spec:
+      containers:
+      - image: protection4all-api:dev
+        imagePullPolicy: IfNotPresent # imagem local carregada com `kind load docker-image`
+        name: api
+        command: ["uvicorn", "api:app", "--host", "0.0.0.0", "--port", "8075"]
+        ports:
+        - containerPort: 8075
+        envFrom:
+        - secretRef:
+            name: protection4all-env # kubectl create secret generic protection4all-env --from-env-file=docker/.env
+        volumeMounts:
+        - name: hf-cache
+          mountPath: /home/app/.cache/huggingface
+        - name: src # código ao vivo (dev); exige o cluster criado com kind-config.yaml
+          mountPath: /app/src
+        resources:
+          requests: 
+            cpu: 500m
+            memory: 1Gi
+          limits:
+            memory: 4Gi
+        startupProbe:
+          httpGet:
+            path: /health
+            port: 8075
+          periodSeconds: 10
+          failureThreshold: 30
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8075
+          periodSeconds: 30
+          timeoutSeconds: 10
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8075
+          periodSeconds: 10
+      volumes:
+      - name: hf-cache
+        persistentVolumeClaim:
+          claimName: hf-cache
+      - name: src
+        hostPath:
+          path: /src # caminho dentro do nó do kind (extraMounts)
+          type: Directory
