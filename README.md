@@ -42,52 +42,53 @@ The `moderation` check is a generative model (Qwen3Guard-Gen-0.6B) that answers 
 
 ## Running on Kubernetes (kind)
 
-Local setup with two API replicas behind Traefik, plus Prometheus and Grafana. Needs Docker, `kind`, `kubectl` and `helm`. Do not run it together with Docker Compose: both use port 8075.
+Local setup with two API replicas behind Traefik, plus Prometheus and Grafana. Use it to try scaling, load balancing and monitoring; for everyday development Docker Compose is simpler. Do not run both at the same time: they use the same port 8075.
 
-```
+```text
 localhost:8075 -> Traefik -> Service api -> API pods (2)
-Prometheus -> Traefik metrics        Grafana -> Prometheus
+Prometheus -> Traefik metrics, pod CPU/memory        Grafana -> Prometheus
 ```
 
-Before the first run:
+### 1. Before the first run
 
-- `kind-config.yaml` mounts `src/` into the node through an **absolute path**. Change `hostPath` to the location of your clone.
-- `docker/.env` must exist. `LANGFUSE_HOST` there has to be reachable from inside the cluster (`host.docker.internal` from `.env.example` does not resolve in kind). Langfuse is not deployed by these manifests.
+1. Install Docker, [`kind`](https://kind.sigs.k8s.io/), `kubectl` and `helm`.
+2. Create `docker/.env` from `docker/.env.example`. `LANGFUSE_HOST` there must be reachable from inside the cluster: `host.docker.internal` does not resolve in kind. Langfuse itself is not deployed by these manifests.
+3. In `cluster/kind-config.yaml`, change `hostPath` to the absolute path of `src/` in your clone. It mounts the source code into the pods.
+
+### 2. Start and stop
 
 From the repository root:
 
-```bash
-kind create cluster --name p4a-dev --config kind-config.yaml
-docker compose -f docker/docker-compose.yml build api
-kind load docker-image protection4all-api:dev --name p4a-dev
-kubectl create secret generic protection4all-env --from-env-file=docker/.env
+| What | Command | Time |
+|------|---------|------|
+| Start | `scripts/k8s-up.sh` | First run: creates everything and downloads about 5 GB of models (several minutes). Afterwards: about 40 s |
+| Stop, keeping everything | `scripts/k8s-down.sh` | seconds |
+| Delete everything | `scripts/k8s-down.sh --delete` | seconds; the next start downloads the models again |
 
-helm repo add traefik https://traefik.github.io/charts
-helm upgrade --install traefik traefik/traefik --version 43.2.0 \
-  -n traefik --create-namespace -f traefik-values.yaml
+`scripts/k8s-up.sh` checks what already exists and only does what is missing. On the first run it creates the Docker network and the cluster, builds the image if needed and loads it into the cluster. It then creates the Secret from `docker/.env`, installs Traefik with Helm, applies `k8s/` and waits until the API answers. Later runs just start the stopped cluster.
 
-kubectl apply -f k8s/
-kubectl rollout status deployment/api --timeout=10m   # first start downloads about 5 GB of models
-```
+### 3. Open the services
 
 | URL | Service |
 |-----|---------|
 | <http://localhost:8075> | API (`/health`, `/analyze`, `/docs`) |
 | <http://grafana.localhost:8075> | Grafana: requests per second, latency (p50/p95), total and 5xx errors, CPU and memory per API pod. No login, read-only |
+| <http://localhost:9090> | Prometheus: raw metrics and queries. No login |
 
-Both only listen on `127.0.0.1`.
+They only accept connections from this machine.
 
-Day-to-day:
+Right after a start, give the pods a minute or two before the URLs answer.
 
-| Situation | Command |
-|-----------|---------|
-| Changed `src/` | `kubectl rollout restart deployment/api` |
-| Changed `k8s/` | `kubectl apply -f k8s/` |
-| Changed `dockerfile` or `requirements.txt` | build and `kind load` again, then `rollout restart` |
-| Changed `docker/.env` | delete and create the Secret again, then `rollout restart` |
-| Changed `traefik-values.yaml` | run the `helm upgrade` again |
-| Stop / start without losing anything | `docker stop p4a-dev-control-plane` / `docker start p4a-dev-control-plane` |
-| Remove everything | `kind delete cluster --name p4a-dev` |
+### 4. After a change
+
+| You changed | Run |
+|-------------|-----|
+| `src/` | `kubectl rollout restart deployment/api` |
+| A file in `k8s/` | `kubectl apply -R -f k8s/` |
+| `dockerfile` or `requirements.txt` | `docker compose -f docker/docker-compose.yml build api`, then `kind load docker-image protection4all-api:dev --name p4a-dev`, then `kubectl rollout restart deployment/api` |
+| `docker/.env` | `kubectl delete secret protection4all-env`, then `scripts/k8s-up.sh`, then `kubectl rollout restart deployment/api` |
+| `cluster/traefik-values.yaml` | `scripts/k8s-up.sh` (it runs `helm upgrade` again) |
+| `cluster/kind-config.yaml` | `scripts/k8s-down.sh --delete`, then `scripts/k8s-up.sh` (kind only reads this file when it creates the cluster) |
 
 Logs: `kubectl logs -l app=api --prefix -f`.
 
@@ -97,10 +98,17 @@ Load test, which also shows how many calls each pod served:
 scripts/carga.sh 100 4   # total requests, concurrency
 ```
 
-Notes:
+### Files
 
-- The node image is pinned to `kindest/node:v1.31.0` in `kind-config.yaml` because newer ones do not start on cgroup v1 hosts.
-- `kind-config.yaml` is only read when the cluster is created.
+- `k8s/<service>/`: the Kubernetes manifests, one folder per service (`api`, `prometheus`, `grafana`), applied with `kubectl`.
+- `cluster/kind-config.yaml`: how kind creates the cluster. It sets the node image, the `src/` mount and the ports published on this machine.
+- `cluster/traefik-values.yaml`: Helm values for Traefik. They set the NodePort 30075, which must match `kind-config.yaml`, plus the metrics and the access log.
+- `scripts/k8s-up.sh`, `scripts/k8s-down.sh`: start and stop.
+
+### Notes
+
+- The node image is pinned to `kindest/node:v1.31.0` because newer ones do not start on cgroup v1 hosts.
+- The cluster runs on its own IPv4-only Docker network (`p4a-kind`). On this host `localhost` and `grafana.localhost` resolve to `::1`, so the ports are also published on `::1`. On kind's default network (IPv6 enabled), Docker forwards those connections to the node over IPv6, where Kubernetes is not listening, and they are reset. On an IPv4-only network Docker forwards them over IPv4.
 - Prometheus keeps its data on the pod's ephemeral disk, so the history is lost when the pod is recreated.
 - This is a development setup: the source code is mounted from your machine and there is no authentication.
 

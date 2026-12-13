@@ -1,0 +1,44 @@
+# Painel de métricas da API, lido via Prometheus. Só para uso local: http://grafana.localhost:8075 (regra em ingress.yaml)
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-config
+data:
+  datasource.yaml: |
+    apiVersion: 1
+    datasources:
+    - name: Prometheus
+      uid: prometheus
+      type: prometheus
+      url: http://prometheus:9090
+      isDefault: true
+  provider.yaml: |
+    apiVersion: 1
+    providers:
+    - name: default
+      type: file
+      options:
+        path: /dashboards
+  api.json: |
+    {
+      "uid": "api", "title": "API - requisições", "refresh": "5s",
+      "time": {"from": "now-15m", "to": "now"},
+      "panels": [
+        {"id": 1, "type": "timeseries", "title": "Requisições por segundo (por status)", "gridPos": {"x": 0, "y": 0, "w": 12, "h": 9},
+         "targets": [{"expr": "sum by (code) (rate(traefik_service_requests_total{service=~\"default-api.*\"}[1m]))", "legendFormat": "HTTP {{code}}"}]},
+        {"id": 2, "type": "timeseries", "title": "Tempo de resposta", "gridPos": {"x": 12, "y": 0, "w": 12, "h": 9},
+         "fieldConfig": {"defaults": {"unit": "s"}},
+         "targets": [
+           {"expr": "histogram_quantile(0.5, sum by (le) (rate(traefik_service_request_duration_seconds_bucket{service=~\"default-api.*\"}[1m])))", "legendFormat": "p50"},
+           {"expr": "histogram_quantile(0.95, sum by (le) (rate(traefik_service_request_duration_seconds_bucket{service=~\"default-api.*\"}[1m])))", "legendFormat": "p95"}]},
+        {"id": 3, "type": "stat", "title": "Total de requisições", "gridPos": {"x": 0, "y": 9, "w": 12, "h": 6},
+         "targets": [{"expr": "sum(traefik_service_requests_total{service=~\"default-api.*\"})"}]},
+        {"id": 4, "type": "stat", "title": "Erros 5xx", "gridPos": {"x": 12, "y": 9, "w": 12, "h": 6},
+         "targets": [{"expr": "sum(traefik_service_requests_total{service=~\"default-api.*\", code=~\"5..\"}) or vector(0)"}]},
+        {"id": 5, "type": "timeseries", "title": "CPU por pod (núcleos)", "gridPos": {"x": 0, "y": 15, "w": 12, "h": 9},
+         "targets": [{"expr": "sum by (pod) (rate(container_cpu_usage_seconds_total{namespace=\"default\", container=\"api\"}[1m]))", "legendFormat": "{{pod}}"}]},
+        {"id": 6, "type": "timeseries", "title": "Memória por pod", "gridPos": {"x": 12, "y": 15, "w": 12, "h": 9},
+         "fieldConfig": {"defaults": {"unit": "bytes"}},
+         "targets": [{"expr": "sum by (pod) (container_memory_working_set_bytes{namespace=\"default\", container=\"api\"})", "legendFormat": "{{pod}}"}]}
+      ]
+    }

@@ -1,0 +1,28 @@
+# Uso: KIND_EXPERIMENTAL_DOCKER_NETWORK=p4a-kind kind create cluster --name p4a-dev --config cluster/kind-config.yaml (rede: docker network create p4a-kind)
+# extraMounts só vale na criação do cluster: mudou aqui, recrie com `kind delete cluster`.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+- role: control-plane
+  # Este host usa cgroup v1; nós kind mais novos recusam subir nele. Fixo na versão que funciona aqui.
+  image: kindest/node:v1.31.0
+  extraMounts:
+  # Equivalente ao `../src:/app/src` do compose (só dev): kind não aceita caminho relativo
+  - hostPath: /home/wytcor/PROJECTs/Protection4All/src
+    containerPath: /src
+  extraPortMappings:
+  # Equivalente ao `ports: 8075:8075` do compose (nodePort do Traefik em cluster/traefik-values.yaml); só localhost
+  - containerPort: 30075
+    hostPort: 8075
+    listenAddress: 127.0.0.1
+  # Mesma porta em IPv6: aqui localhost/grafana.localhost resolvem para ::1 e o navegador não cai no IPv4
+  - containerPort: 30075
+    hostPort: 8075
+    listenAddress: "::1"
+  # Prometheus (Service NodePort em k8s/prometheus/service.yaml); só localhost, IPv4 e IPv6
+  - containerPort: 30090
+    hostPort: 9090
+    listenAddress: 127.0.0.1
+  - containerPort: 30090
+    hostPort: 9090
+    listenAddress: "::1"

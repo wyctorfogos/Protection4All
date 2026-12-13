@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: prometheus
+spec:
+  type: NodePort # acessível em localhost:9090 só após recriar o cluster (extraPortMappings em cluster/kind-config.yaml)
+  selector: {app: prometheus}
+  ports:
+  - port: 9090
+    nodePort: 30090

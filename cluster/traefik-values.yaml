@@ -1,11 +1,11 @@
 # Balanceador de carga da API (fora de k8s/ porque são valores do Helm, não um manifesto):
-#   helm upgrade --install traefik traefik/traefik --version 43.2.0 -n traefik --create-namespace -f traefik-values.yaml
+#   helm upgrade --install traefik traefik/traefik --version 43.2.0 -n traefik --create-namespace -f cluster/traefik-values.yaml
 service:
   spec:
     type: NodePort
 ports:
   web:
-    nodePort: 30075 # publicado em localhost:8075 pelo kind-config.yaml
+    nodePort: 30075 # publicado em localhost:8075 pelo cluster/kind-config.yaml
   websecure:
     expose:
       default: false

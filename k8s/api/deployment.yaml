@@ -29,7 +29,7 @@ spec:
         volumeMounts:
         - name: hf-cache
           mountPath: /home/app/.cache/huggingface
-        - name: src # código ao vivo (dev); exige o cluster criado com kind-config.yaml
+        - name: src # código ao vivo (dev); exige o cluster criado com cluster/kind-config.yaml
           mountPath: /app/src
         resources:
           requests: 
