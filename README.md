@@ -73,7 +73,7 @@ kubectl rollout status deployment/api --timeout=10m   # first start downloads ab
 | URL | Service |
 |-----|---------|
 | <http://localhost:8075> | API (`/health`, `/analyze`, `/docs`) |
-| <http://grafana.localhost:8075> | Grafana: requests per second, latency (p50/p95), total and 5xx errors. No login, read-only |
+| <http://grafana.localhost:8075> | Grafana: requests per second, latency (p50/p95), total and 5xx errors, CPU and memory per API pod. No login, read-only |
 
 Both only listen on `127.0.0.1`.
 
