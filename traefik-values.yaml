@@ -1,0 +1,19 @@
+# Balanceador de carga da API (fora de k8s/ porque são valores do Helm, não um manifesto):
+#   helm upgrade --install traefik traefik/traefik --version 43.2.0 -n traefik --create-namespace -f traefik-values.yaml
+service:
+  spec:
+    type: NodePort
+ports:
+  web:
+    nodePort: 30075 # publicado em localhost:8075 pelo kind-config.yaml
+  websecure:
+    expose:
+      default: false
+accessLog:
+  enabled: true
+  format: json # o campo ServiceAddr diz qual pod atendeu
+metrics:
+  prometheus:
+    buckets: "0.1,0.3,1.0,3.0,10.0,30.0"
+    service:
+      enabled: true

@@ -10,7 +10,6 @@ spec:
     port: 8075
     protocol: TCP
     targetPort: 8075
-    nodePort: 30075 # publicado no PC pelo extraPortMappings do kind-config.yaml
   selector:
     app: api
-  type: NodePort
+  type: ClusterIP

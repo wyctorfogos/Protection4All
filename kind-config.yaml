@@ -11,7 +11,7 @@ nodes:
   - hostPath: /home/wytcor/PROJECTs/Protection4All/src
     containerPath: /src
   extraPortMappings:
-  # Equivalente ao `ports: 8075:8075` do compose (nodePort em k8s/service.yaml); só localhost
+  # Equivalente ao `ports: 8075:8075` do compose (nodePort do Traefik em traefik-values.yaml); só localhost
   - containerPort: 30075
     hostPort: 8075
     listenAddress: 127.0.0.1

@@ -40,6 +40,70 @@ Optional settings (see `docker/.env.example`): `MAX_TEXT_CHARS`, `INFERENCE_BATC
 
 The `moderation` check is a generative model (Qwen3Guard-Gen-0.6B) that answers `Safe`, `Controversial` or `Unsafe` with categories. Only `Unsafe` fails the text. `Controversial` (for example insults) passes with score 0.5, and `categories` in each chunk lists what the model named. Scores are `Safe` 0.0, `Controversial` 0.5, `Unsafe` 1.0. It runs one chunk at a time on CPU, so it is slower than the other checks.
 
+## Running on Kubernetes (kind)
+
+Local setup with two API replicas behind Traefik, plus Prometheus and Grafana. Needs Docker, `kind`, `kubectl` and `helm`. Do not run it together with Docker Compose: both use port 8075.
+
+```
+localhost:8075 -> Traefik -> Service api -> API pods (2)
+Prometheus -> Traefik metrics        Grafana -> Prometheus
+```
+
+Before the first run:
+
+- `kind-config.yaml` mounts `src/` into the node through an **absolute path**. Change `hostPath` to the location of your clone.
+- `docker/.env` must exist. `LANGFUSE_HOST` there has to be reachable from inside the cluster (`host.docker.internal` from `.env.example` does not resolve in kind). Langfuse is not deployed by these manifests.
+
+From the repository root:
+
+```bash
+kind create cluster --name p4a-dev --config kind-config.yaml
+docker compose -f docker/docker-compose.yml build api
+kind load docker-image protection4all-api:dev --name p4a-dev
+kubectl create secret generic protection4all-env --from-env-file=docker/.env
+
+helm repo add traefik https://traefik.github.io/charts
+helm upgrade --install traefik traefik/traefik --version 43.2.0 \
+  -n traefik --create-namespace -f traefik-values.yaml
+
+kubectl apply -f k8s/
+kubectl rollout status deployment/api --timeout=10m   # first start downloads about 5 GB of models
+```
+
+| URL | Service |
+|-----|---------|
+| <http://localhost:8075> | API (`/health`, `/analyze`, `/docs`) |
+| <http://grafana.localhost:8075> | Grafana: requests per second, latency (p50/p95), total and 5xx errors. No login, read-only |
+
+Both only listen on `127.0.0.1`.
+
+Day-to-day:
+
+| Situation | Command |
+|-----------|---------|
+| Changed `src/` | `kubectl rollout restart deployment/api` |
+| Changed `k8s/` | `kubectl apply -f k8s/` |
+| Changed `dockerfile` or `requirements.txt` | build and `kind load` again, then `rollout restart` |
+| Changed `docker/.env` | delete and create the Secret again, then `rollout restart` |
+| Changed `traefik-values.yaml` | run the `helm upgrade` again |
+| Stop / start without losing anything | `docker stop p4a-dev-control-plane` / `docker start p4a-dev-control-plane` |
+| Remove everything | `kind delete cluster --name p4a-dev` |
+
+Logs: `kubectl logs -l app=api --prefix -f`.
+
+Load test, which also shows how many calls each pod served:
+
+```bash
+scripts/carga.sh 100 4   # total requests, concurrency
+```
+
+Notes:
+
+- The node image is pinned to `kindest/node:v1.31.0` in `kind-config.yaml` because newer ones do not start on cgroup v1 hosts.
+- `kind-config.yaml` is only read when the cluster is created.
+- Prometheus keeps its data on the pod's ephemeral disk, so the history is lost when the pod is recreated.
+- This is a development setup: the source code is mounted from your machine and there is no authentication.
+
 ## Tests and evaluation
 
 Run them in the same image used in production (the pinned versions in `docker/requirements.txt`), from `docker/`:
